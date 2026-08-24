@@ -1,0 +1,3 @@
+return_status,order_lines,sales,profit,quantity,order_count,customer_count,returned_lines,avg_shipping_days,profit_margin,line_return_rate
+Not Returned,9394,2146030.0764,269064.4530999999,35601,4815,802,0,3.972003406429636,0.12537776430019093,0.0
+Returned,800,180504.27790000002,23232.361499999995,3053,296,247,800,3.83625,0.12870809362684912,1.0
