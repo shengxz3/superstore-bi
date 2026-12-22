@@ -1,14 +1,5 @@
--- Superstore star schema
--- SQLite-compatible SQL.
---
--- Expected staging table:
---   superstore_cleaned
---
 -- Load data/processed/superstore_cleaned.csv into a SQLite table named
--- superstore_cleaned before running this script. Example with sqlite3 CLI:
---
---   .mode csv
---   .import --skip 1 data/processed/superstore_cleaned.csv superstore_cleaned
+-- superstore_cleaned before running this script.
 
 PRAGMA foreign_keys = OFF;
 
