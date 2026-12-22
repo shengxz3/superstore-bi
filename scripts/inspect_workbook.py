@@ -3,7 +3,7 @@ from pathlib import Path
 import pandas as pd
 
 
-RAW_WORKBOOK = Path("data/raw/sample_superstore.xls")
+RAW_WORKBOOK = Path(__file__).resolve().parents[1] / "data/raw/sample_superstore.xls"
 
 
 def main() -> None:

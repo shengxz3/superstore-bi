@@ -1,7 +1,8 @@
 -- Load data/processed/superstore_cleaned.csv into a SQLite table named
 -- superstore_cleaned before running this script.
 
-PRAGMA foreign_keys = OFF;
+PRAGMA foreign_keys = ON;
+BEGIN TRANSACTION;
 
 DROP TABLE IF EXISTS fact_orders;
 DROP TABLE IF EXISTS dim_returns;
@@ -32,28 +33,18 @@ SELECT DISTINCT
 FROM superstore_cleaned;
 
 CREATE TABLE dim_product (
-    product_key TEXT PRIMARY KEY,
+    product_key INTEGER PRIMARY KEY,
     product_id TEXT NOT NULL,
     product_name TEXT NOT NULL,
     category TEXT NOT NULL,
-    sub_category TEXT NOT NULL
+    sub_category TEXT NOT NULL,
+    UNIQUE (product_id, product_name, category, sub_category)
 );
 
-INSERT INTO dim_product (
-    product_key,
-    product_id,
-    product_name,
-    category,
-    sub_category
-)
-SELECT
-    product_id AS product_key,
-    product_id,
-    MIN(product_name) AS product_name,
-    MIN(category) AS category,
-    MIN(sub_category) AS sub_category
+INSERT INTO dim_product (product_id, product_name, category, sub_category)
+SELECT DISTINCT product_id, product_name, category, sub_category
 FROM superstore_cleaned
-GROUP BY product_id;
+ORDER BY product_id, product_name, category, sub_category;
 
 CREATE TABLE dim_location (
     location_key TEXT PRIMARY KEY,
@@ -187,7 +178,7 @@ CREATE TABLE fact_orders (
     order_line_key INTEGER PRIMARY KEY,
     order_id TEXT NOT NULL,
     customer_key TEXT NOT NULL,
-    product_key TEXT NOT NULL,
+    product_key INTEGER NOT NULL,
     location_key TEXT NOT NULL,
     order_date_key INTEGER NOT NULL,
     ship_date_key INTEGER NOT NULL,
@@ -233,7 +224,7 @@ SELECT
     CAST(row_id AS INTEGER) AS order_line_key,
     order_id,
     customer_id AS customer_key,
-    product_id AS product_key,
+    p.product_key,
     country_region || '|' || region || '|' || state_province || '|' || city || '|' || postal_code AS location_key,
     CAST(STRFTIME('%Y%m%d', DATE(order_date)) AS INTEGER) AS order_date_key,
     CAST(STRFTIME('%Y%m%d', DATE(ship_date)) AS INTEGER) AS ship_date_key,
@@ -247,7 +238,9 @@ SELECT
     CAST(profit_margin AS REAL) AS profit_margin,
     CAST(shipping_days AS INTEGER) AS shipping_days,
     CAST(returned AS INTEGER) AS returned
-FROM superstore_cleaned;
+FROM superstore_cleaned AS o
+LEFT JOIN dim_product AS p
+    USING (product_id, product_name, category, sub_category);
 
 CREATE INDEX idx_fact_orders_customer_key ON fact_orders(customer_key);
 CREATE INDEX idx_fact_orders_product_key ON fact_orders(product_key);
@@ -257,4 +250,4 @@ CREATE INDEX idx_fact_orders_ship_date_key ON fact_orders(ship_date_key);
 CREATE INDEX idx_fact_orders_shipping_key ON fact_orders(shipping_key);
 CREATE INDEX idx_fact_orders_return_key ON fact_orders(return_key);
 
-PRAGMA foreign_keys = ON;
+COMMIT;

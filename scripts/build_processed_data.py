@@ -3,8 +3,9 @@ from pathlib import Path
 import pandas as pd
 
 
-RAW_WORKBOOK = Path("data/raw/sample_superstore.xls")
-PROCESSED_DIR = Path("data/processed")
+ROOT = Path(__file__).resolve().parents[1]
+RAW_WORKBOOK = ROOT / "data/raw/sample_superstore.xls"
+PROCESSED_DIR = ROOT / "data/processed"
 
 
 def clean_column_name(column: str) -> str:
@@ -58,21 +59,25 @@ def build_orders() -> tuple[pd.DataFrame, list[str]]:
     returns = read_sheet("Returns")
     people = read_sheet("People")
 
-    data_quality_issues = []
+    if not orders["row_id"].is_unique or orders.empty:
+        raise ValueError("Expected one distinct row ID per order line")
+    if returns["order_id"].duplicated().any() or not returns["returned"].eq("Yes").all():
+        raise ValueError("Expected one positive flag per returned order")
+    if not returns["order_id"].isin(orders["order_id"]).all():
+        raise ValueError("Returns include unknown orders")
 
-    orders["order_date"] = pd.to_datetime(orders["order_date"], errors="coerce")
-    orders["ship_date"] = pd.to_datetime(orders["ship_date"], errors="coerce")
-    orders["postal_code"] = orders["postal_code"].astype(str)
-
-    returns = returns[["order_id", "returned"]].drop_duplicates("order_id")
-    returns["returned"] = returns["returned"].eq("Yes").astype(int)
-
-    people = people[["region", "regional_manager"]].drop_duplicates("region")
-
-    orders = orders.merge(returns, on="order_id", how="left")
-    orders["returned"] = orders["returned"].fillna(0).astype(int)
-
-    orders = orders.merge(people, on="region", how="left")
+    orders["order_date"] = pd.to_datetime(orders["order_date"], errors="raise")
+    orders["ship_date"] = pd.to_datetime(orders["ship_date"], errors="raise")
+    postal = orders["postal_code"].astype("string")
+    us = orders["country_region"].eq("United States")
+    orders["postal_code"] = postal.mask(us, postal.str.zfill(5))
+    orders["returned"] = orders["order_id"].isin(returns["order_id"]).astype(int)
+    orders = orders.merge(people[["region", "regional_manager"]], on="region",
+                          how="left", validate="many_to_one")
+    if orders.isna().any().any():
+        raise ValueError(f"Missing values in {orders.columns[orders.isna().any()].tolist()}")
+    if (orders["ship_date"] < orders["order_date"]).any() or (orders["sales"] <= 0).any():
+        raise ValueError("Check shipment dates and nonpositive sales")
 
     orders["shipping_days"] = (orders["ship_date"] - orders["order_date"]).dt.days
     orders["order_year"] = orders["order_date"].dt.year
@@ -80,32 +85,15 @@ def build_orders() -> tuple[pd.DataFrame, list[str]]:
     orders["profit_margin"] = orders["profit"] / orders["sales"]
     orders["discount_bucket"] = orders["discount"].apply(assign_discount_bucket)
 
-    if orders.isna().sum().sum() > 0:
-        missing_columns = orders.columns[orders.isna().any()].tolist()
-        data_quality_issues.append(f"Missing values after processing in: {missing_columns}")
-    if orders.duplicated().sum() > 0:
-        data_quality_issues.append(f"Duplicate cleaned rows: {int(orders.duplicated().sum())}")
-    if orders["row_id"].duplicated().sum() > 0:
-        data_quality_issues.append(f"Duplicate row_id values: {int(orders['row_id'].duplicated().sum())}")
-    if (orders["shipping_days"] < 0).sum() > 0:
-        data_quality_issues.append(
-            f"Rows with ship_date before order_date: {int((orders['shipping_days'] < 0).sum())}"
-        )
-    if (orders["sales"] <= 0).sum() > 0:
-        data_quality_issues.append(f"Rows with non-positive sales: {int((orders['sales'] <= 0).sum())}")
-    if orders["regional_manager"].isna().sum() > 0:
-        data_quality_issues.append(
-            f"Rows without regional_manager match: {int(orders['regional_manager'].isna().sum())}"
-        )
-    if orders.duplicated(["order_id", "product_id"]).sum() > 0:
-        data_quality_issues.append(
-            "Repeated order_id/product_id combinations: "
-            f"{int(orders.duplicated(['order_id', 'product_id']).sum())}"
-        )
-    if (orders["profit"] < 0).sum() > 0:
-        data_quality_issues.append(f"Negative-profit order lines: {int((orders['profit'] < 0).sum())}")
-
-    return orders, data_quality_issues
+    product_names = orders.groupby("product_id")["product_name"].nunique()
+    customers = orders.groupby("order_id")["customer_id"].nunique()
+    notes = [
+        f"Product IDs with multiple names: {product_names.gt(1).sum():,}",
+        f"Order IDs with multiple customers: {customers.gt(1).sum():,}",
+        f"Repeated order/product pairs: {orders.duplicated(['order_id', 'product_id']).sum():,}",
+        f"Negative-profit lines: {orders['profit'].lt(0).sum():,}",
+    ]
+    return orders, notes
 
 
 def build_summary_tables(orders: pd.DataFrame) -> dict[str, pd.DataFrame]:
@@ -153,24 +141,13 @@ def build_summary_tables(orders: pd.DataFrame) -> dict[str, pd.DataFrame]:
 def main() -> None:
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
 
-    orders, data_quality_issues = build_orders()
-    outputs = {"superstore_cleaned.csv": orders}
-    outputs.update(build_summary_tables(orders))
-
+    orders, notes = build_orders()
+    outputs = {"superstore_cleaned.csv": orders, **build_summary_tables(orders)}
     for file_name, df in outputs.items():
         df.to_csv(PROCESSED_DIR / file_name, index=False)
-
-    print(f"Wrote {len(outputs)} CSV files to {PROCESSED_DIR}")
-    print(f"Rows in superstore_cleaned.csv: {len(orders):,}")
-    print("Output files:")
-    for file_name in outputs:
-        print(f"  - {PROCESSED_DIR / file_name}")
-    print("Data quality issues:")
-    if data_quality_issues:
-        for issue in data_quality_issues:
-            print(f"  - {issue}")
-    else:
-        print("  - None found")
+    print(f"Wrote {len(outputs)} CSVs from {len(orders):,} order lines")
+    for note in notes:
+        print(note)
 
 
 if __name__ == "__main__":
